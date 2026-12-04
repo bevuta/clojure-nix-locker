@@ -126,7 +126,9 @@ let
           cp -r ${path} $out
           chmod -R +w $out
           cd $out
-          clojure -J-Dclojure.main.report=stderr -X:${prep.alias} ${prep.fn}
+          # tools.deps preps libs in tool mode (:replace-deps {} :replace-paths ["."]),
+          # so a prep alias may rely on build code at the lib's root.
+          clojure -J-Dclojure.main.report=stderr -T:${prep.alias} ${prep.fn}
         ''
     else
       path;
