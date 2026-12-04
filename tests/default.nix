@@ -23,19 +23,36 @@ let
       '';
     };
   };
-  home = lock:
+  homeWith = homePkgs: lock:
     let lockPath = builtins.toFile "locker-test-lock.json" (builtins.toJSON lock);
     in import ../createHome.nix {
-    inherit pkgs;
+    pkgs = homePkgs;
     src = builtins.dirOf lockPath;
     lockfile = builtins.baseNameOf lockPath;
     mavenRepos = [ "https://repo.maven.apache.org/maven2/" "https://repo.clojars.org/" ];
     extraPrepInputs = [];
   };
+  home = homeWith pkgs;
   fixtureHome = home fixtureLock;
+  exampleMaven = (builtins.fromJSON (builtins.readFile ../example/deps.lock.json)).maven;
   resolverHome = home {
     git = {};
-    maven = (builtins.fromJSON (builtins.readFile ../example/deps.lock.json)).maven // fixtureLock.maven;
+    maven = exampleMaven // fixtureLock.maven;
+  };
+  # A git dep whose prep alias needs the build.clj at its root, like tools.deps' tool-mode prep.
+  # fetchgit returns the fixture tree, so the check needs no network.
+  prepFixtureRev = "1111111111111111111111111111111111111111";
+  prepHome = homeWith (pkgs // {
+    fetchgit = { rev, ... }: assert rev == prepFixtureRev; ./prep-fixture;
+  }) {
+    git."test/prep-fixture/${prepFixtureRev}" = {
+      url = "https://example.invalid/prep-fixture.git";
+      rev = prepFixtureRev;
+      sha256 = pkgs.lib.fakeSha256;
+      common_dir = "https/example.invalid/prep-fixture";
+      prep = { alias = "build"; fn = "compile"; };
+    };
+    maven = exampleMaven;
   };
   newerClojure = pkgs.clojure.overrideAttrs (finalAttrs: _: {
     version = "1.12.6.1673";
@@ -64,6 +81,11 @@ in {
       ${(utils.wrapPrograms fixtureHome "locked-bash" [ "${pkgs.bash}/bin/bash" ])}/bin/bash \
       ${utils.shellEnv fixtureHome} \
       ${(utils.wrapPrograms (home { maven = {}; git = {}; }) "other-locked-bash" [ "${pkgs.bash}/bin/bash" ])}/bin/bash
+    touch $out
+  '';
+  prep = pkgs.runCommand "locker-prep-tests" {} ''
+    output=$(${pkgs.jdk}/bin/java -cp ${prepHome}/.gitlibs/libs/test/prep-fixture/${prepFixtureRev}/target/classes Fixture)
+    test "$output" = prepped
     touch $out
   '';
   resolver = resolverCheck pkgs.clojure "success";
